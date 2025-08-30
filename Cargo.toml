@@ -1,0 +1,22 @@
+[package]
+name        = "axum-postgres-tx"
+version     = "0.1.0"
+edition     = "2024"
+license     = "MIT"
+authors     = ["Dan Bluhm Hansen <00.pavers_dither@icloud.com>"]
+description = "Request-scoped PostgreSQL transactions for axum"
+homepage    = "https://github.com/danbluhmhansen/axum-postgres-tx"
+repository  = "https://github.com/danbluhmhansen/axum-postgres-tx"
+readme      = "README.md"
+keywords    = ["async", "axum-postgres-tx", "database", "http", "web"]
+categories  = ["asynchronous", "database", "web-programming"]
+
+[dependencies]
+axum-core     = "0.5"
+bb8-postgres  = "0.9"
+futures-core  = "0.3"
+http          = "1"
+parking_lot   = { version = "0.12", features = ["arc_lock", "send_guard"] }
+thiserror     = "2"
+tower-layer   = "0.3"
+tower-service = "0.3"
