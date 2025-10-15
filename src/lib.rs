@@ -45,9 +45,14 @@ impl OwnedTx {
     // SAFETY: As a result of the transmute, the transaction must still be dropped when the caller is dropped.
     async fn new(
         conn: PooledConnection<'static, PostgresConnectionManager<NoTls>>,
+        read_only: bool,
     ) -> Result<OwnedTx, tokio_postgres::Error> {
         let mut conn = Box::new(conn);
-        let tx = conn.transaction().await?;
+        let tx = conn
+            .build_transaction()
+            .read_only(read_only)
+            .start()
+            .await?;
         let tx = unsafe {
             std::mem::transmute::<tokio_postgres::Transaction<'_>, tokio_postgres::Transaction<'_>>(
                 tx,

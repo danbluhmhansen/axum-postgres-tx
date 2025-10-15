@@ -1,17 +1,11 @@
 use std::{marker::PhantomData, ops::Deref};
 
-use axum_core::{
-    extract::{FromRef, FromRequestParts},
-    response::IntoResponse,
-};
+use axum_core::{RequestPartsExt, extract::FromRequestParts, response::IntoResponse};
 use bb8_postgres::tokio_postgres::Transaction;
-use http::request::Parts;
+use http::{Method, request::Parts};
 use parking_lot::{ArcMutexGuard, RawMutex};
 
-use super::{
-    Pool,
-    extension::{Extension, LazyTx},
-};
+use super::extension::{Extension, LazyTx};
 
 pub struct Tx<E = super::Error> {
     tx: ArcMutexGuard<RawMutex, LazyTx>,
@@ -35,15 +29,17 @@ impl<S, E> FromRequestParts<S> for Tx<E>
 where
     S: Sync,
     E: From<super::Error> + IntoResponse,
-    Pool: FromRef<S>,
 {
     type Rejection = E;
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let Ok(method) = parts.extract::<Method>().await;
         let ext: &Extension = parts
             .extensions
             .get()
             .ok_or(super::Error::MissingExtension)?;
-        let tx = ext.get().await?;
+        let tx = ext
+            .get(method == Method::GET || method == Method::HEAD || method == Method::OPTIONS)
+            .await?;
         Ok(Self {
             tx,
             _error: PhantomData,

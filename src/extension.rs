@@ -9,12 +9,15 @@ use super::{OwnedTx, Pool};
 pub(super) struct Extension(Arc<Mutex<LazyTx>>);
 
 impl Extension {
-    pub(super) async fn get(&self) -> Result<ArcMutexGuard<RawMutex, LazyTx>, super::Error> {
+    pub(super) async fn get(
+        &self,
+        read_only: bool,
+    ) -> Result<ArcMutexGuard<RawMutex, LazyTx>, super::Error> {
         let mut tx = self
             .0
             .try_lock_arc()
             .ok_or(super::Error::OverlappingExtractors)?;
-        tx.get().await?;
+        tx.get(read_only).await?;
         Ok(tx)
     }
 
@@ -35,11 +38,11 @@ impl From<Pool> for Extension {
 pub(super) struct LazyTx(LazyTxState);
 
 impl LazyTx {
-    async fn get(&mut self) -> Result<(), super::Error> {
+    async fn get(&mut self, read_only: bool) -> Result<(), super::Error> {
         match &self.0 {
             LazyTxState::Pool(pool) => {
                 let conn = pool.get_owned().await?;
-                self.0 = LazyTxState::Tx(OwnedTx::new(conn).await?);
+                self.0 = LazyTxState::Tx(OwnedTx::new(conn, read_only).await?);
                 Ok(())
             }
             LazyTxState::Tx(_) => Ok(()),
