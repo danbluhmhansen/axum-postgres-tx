@@ -41,6 +41,36 @@
           inherit (crates.axum-postgres-tx.crane.outputs.packages) axum-postgres-tx axum-postgres-tx-doc;
           cargo-audit = crane-lib.cargoAudit {inherit src advisory-db;};
           cargo-deny = crane-lib.cargoDeny {inherit src;};
+
+          integration-test = crane-lib.cargoTest {
+            inherit src;
+            pname = "axum-postgres-tx";
+            cargoExtraArgs = "-p axum-postgres-tx";
+            strictDeps = true;
+            cargoArtifacts = crane-lib.buildDepsOnly {
+              inherit src;
+              pname = "axum-postgres-tx";
+              cargoExtraArgs = "-p axum-postgres-tx";
+              strictDeps = true;
+            };
+            cargoTestExtraArgs = "-p axum-postgres-tx --features integration --test integration -- --test-threads=1";
+            nativeCheckInputs = [pkgs.postgresql];
+            preCheck = ''
+              export PGDATA=$TMPDIR/postgresql
+              export PGHOST=$TMPDIR/run/postgresql
+              export PGUSER=test_user
+              export PGDATABASE=test_db
+              mkdir -p $PGHOST
+              initdb --encoding=UTF8 -U postgres
+              echo "unix_socket_directories = '$PGHOST'" >> $PGDATA/postgresql.conf
+              pg_ctl start -l $PGDATA/logfile
+              createuser -U postgres $PGUSER
+              createdb -U postgres -O $PGUSER $PGDATABASE
+            '';
+            postCheck = ''
+              pg_ctl stop
+            '';
+          };
         };
 
         treefmt.programs = {
