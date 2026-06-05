@@ -1,5 +1,24 @@
-#![deny(clippy::unwrap_used)]
+#![deny(missing_docs, clippy::unwrap_used)]
 #![warn(clippy::impl_trait_in_params)]
+
+//! Request-scoped PostgreSQL transactions for axum.
+//!
+//! This crate provides a Tower [`Layer`](layer::Layer) and [`Service`](layer::Service)
+//! that automatically manage request-scoped PostgreSQL transactions using
+//! `bb8-postgres`. Handlers can extract a [`Tx`](tx::Tx) to access the
+//! transaction; it is committed automatically when the response is sent.
+//!
+//! # Examples
+//!
+//! ```rust,no_run
+//! use axum::extract::State;
+//! use axum_postgres_tx::Tx;
+//!
+//! async fn handler(State(pool): State<bb8_postgres::bb8::Pool<bb8_postgres::PostgresConnectionManager<bb8_postgres::tokio_postgres::NoTls>>>, Tx(tx): Tx) -> String {
+//!     let row = tx.query_one("SELECT 1", &[]).await.unwrap();
+//!     format!("{}", row.get::<_, i32>(0))
+//! }
+//! ```
 
 use axum_core::response::{IntoResponse, Response};
 use bb8_postgres::{
@@ -11,17 +30,31 @@ use http::StatusCode;
 use thiserror::Error;
 
 mod extension;
+/// Tower [`Layer`](tower_layer::Layer) and [`Service`](tower_service::Service)
+/// for managing request-scoped PostgreSQL transactions.
 pub mod layer;
+/// The [`Tx`](tx::Tx) extractor for accessing the current transaction.
 pub mod tx;
 
+/// Errors that can occur when using this crate.
 #[derive(Debug, Error)]
 pub enum Error {
+    /// Failed to obtain a connection from the pool.
     #[error(transparent)]
     Pool(#[from] RunError<tokio_postgres::Error>),
+    /// A PostgreSQL error occurred while executing a query or transaction.
     #[error(transparent)]
     Db(#[from] tokio_postgres::Error),
+    /// The [`Layer`](layer::Layer) was not applied to the router.
+    ///
+    /// This occurs when [`Tx`](tx::Tx) is extracted in a handler but the
+    /// request was not processed by the transaction [`Layer`](layer::Layer).
     #[error("required extension not registered")]
     MissingExtension,
+    /// [`Tx`](tx::Tx) was extracted multiple times in the same handler or middleware.
+    ///
+    /// Only one `Tx` extractor can be used per request. If you need to run
+    /// multiple queries, use the same transaction for all of them.
     #[error("Tx extractor used multiple times in the same handler/middleware")]
     OverlappingExtractors,
 }
@@ -34,15 +67,31 @@ impl IntoResponse for Error {
 
 type Pool = bb8_postgres::bb8::Pool<PostgresConnectionManager<NoTls>>;
 
+/// A transaction paired with the connection it was started on.
+///
+/// This is a self-referential struct: `tx` borrows from `_conn`. The
+/// `transmute` in [`OwnedTx::new`] extends the transaction's lifetime to
+/// `'static` so both fields can be stored together. This is sound because:
+///
+/// 1. `_conn` is [`Box`]-ed, giving it a stable address that never moves.
+/// 2. `tx` is declared **before** `_conn`, so Rust's drop order guarantees
+///    the transaction is dropped while the connection is still alive.
+/// 3. [`tokio_postgres::Transaction<'a>`] is covariant over `'a` (it holds
+///    `&'a mut Client`), so a `Transaction<'short>` can be soundly
+///    reinterpreted as `Transaction<'long>` when `'short: 'long`.
 struct OwnedTx {
-    // NOTE: must be declared in this order so that trans's destructor runs first
+    // SAFETY INVARIANT: `tx` must be declared before `_conn` so that `tx` is
+    // dropped while `_conn` is still alive.
     tx: Transaction<'static>,
-    // Use a Box so that Connection's address is stable
     _conn: Box<PooledConnection<'static, PostgresConnectionManager<NoTls>>>,
 }
 
 impl OwnedTx {
-    // SAFETY: As a result of the transmute, the transaction must still be dropped when the caller is dropped.
+    /// Start a transaction on the given connection.
+    ///
+    /// The connection is boxed to ensure a stable address for the
+    /// self-referential borrow. See the [`OwnedTx`] struct docs for the
+    /// safety argument.
     async fn new(
         conn: PooledConnection<'static, PostgresConnectionManager<NoTls>>,
         read_only: bool,
@@ -53,10 +102,21 @@ impl OwnedTx {
             .read_only(read_only)
             .start()
             .await?;
+        // SAFETY: `conn` is boxed (stable address). `tx` borrows `*conn` but
+        // we need to store both in the same struct. This is sound because:
+        //   1. Box guarantees the connection's address never changes.
+        //   2. Field declaration order ensures `tx` drops before `_conn`.
+        //   3. Transaction<'a> is covariant over 'a, so
+        //      Transaction<'_> (where '_ is the borrow of *conn) can be
+        //      reinterpreted as Transaction<'static> — the connection
+        //      remains alive for the struct's entire lifetime.
+        // The transaction MUST be dropped before the connection, which is
+        // guaranteed by the field declaration order above.
         let tx = unsafe {
-            std::mem::transmute::<tokio_postgres::Transaction<'_>, tokio_postgres::Transaction<'_>>(
-                tx,
-            )
+            std::mem::transmute::<
+                tokio_postgres::Transaction<'_>,
+                tokio_postgres::Transaction<'static>,
+            >(tx)
         };
         Ok(OwnedTx { tx, _conn: conn })
     }

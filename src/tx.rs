@@ -7,6 +7,25 @@ use parking_lot::{ArcMutexGuard, RawMutex};
 
 use super::extension::{Extension, LazyTx};
 
+/// An extractor that provides access to a request-scoped PostgreSQL transaction.
+///
+/// When extracted in an axum handler, `Tx` automatically obtains a connection
+/// from the pool and starts a transaction. The transaction is committed when
+/// the response is sent (unless an error status code is returned).
+///
+/// `GET`, `HEAD`, and `OPTIONS` requests start a **read-only** transaction;
+/// all other methods start a **read-write** transaction.
+///
+/// # Examples
+///
+/// ```rust,no_run
+/// use axum_postgres_tx::Tx;
+///
+/// async fn handler(Tx(tx): Tx) -> String {
+///     let row = tx.query_one("SELECT current_database()", &[]).await.unwrap();
+///     format!("Connected to: {}", row.get::<_, String>(0))
+/// }
+/// ```
 pub struct Tx<E = super::Error> {
     tx: ArcMutexGuard<RawMutex, LazyTx>,
     _error: PhantomData<E>,

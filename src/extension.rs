@@ -21,6 +21,13 @@ impl Extension {
         Ok(tx)
     }
 
+    /// Commit the transaction if one has been started and the lock is available.
+    ///
+    /// This is called by the [`Layer`](super::layer::Layer) after the response
+    /// is sent. If the lock cannot be acquired (e.g., the [`Tx`](super::tx::Tx)
+    /// guard is still held by a spawned task), the commit is silently skipped
+    /// and the transaction will be rolled back when the connection is returned
+    /// to the pool.
     pub(super) async fn commit(&self) -> Result<(), tokio_postgres::Error> {
         if let Some(mut tx) = self.0.try_lock_arc() {
             tx.commit().await?;

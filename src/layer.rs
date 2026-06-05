@@ -12,6 +12,25 @@ use futures_core::future::BoxFuture;
 
 use super::{Pool, extension::Extension};
 
+/// A [`tower_layer::Layer`] that adds request-scoped PostgreSQL transaction
+/// management to an axum router.
+///
+/// Insert this layer into your router to enable the [`Tx`](super::tx::Tx)
+/// extractor. Each request will have its own transaction, which is committed
+/// automatically when the response is sent.
+///
+/// # Examples
+///
+/// ```rust,no_run
+/// use axum::Router;
+/// use bb8_postgres::{PostgresConnectionManager, tokio_postgres::NoTls};
+///
+/// async fn example() {
+///     let manager = PostgresConnectionManager::new("host=localhost user=postgres", NoTls);
+///     let pool = bb8_postgres::bb8::Pool::builder().build(manager).await.unwrap();
+///     let router = Router::new().layer(axum_postgres_tx::layer::Layer::from(pool));
+/// }
+/// ```
 pub struct Layer<E> {
     pool: Pool,
     _error: PhantomData<E>,
@@ -46,6 +65,10 @@ impl<S, E> tower_layer::Layer<S> for Layer<E> {
     }
 }
 
+/// A [`tower_service::Service`] that manages request-scoped PostgreSQL
+/// transactions.
+///
+/// Created by [`Layer`]. You do not typically need to construct this directly.
 pub struct Service<S, E> {
     pool: Pool,
     inner: S,
