@@ -1,9 +1,8 @@
 [package]
 name        = "axum-postgres-tx"
-version     = "0.2.0"
+version     = "0.3.0"
 edition     = "2024"
 license     = "MIT"
-authors     = ["Dan Bluhm Hansen <00.pavers_dither@icloud.com>"]
 description = "Request-scoped PostgreSQL transactions for axum"
 homepage    = "https://github.com/danbluhmhansen/axum-postgres-tx"
 repository  = "https://github.com/danbluhmhansen/axum-postgres-tx"
