@@ -7,7 +7,10 @@ use axum_core::{
     extract::Request,
     response::{IntoResponse, Response},
 };
+#[cfg(feature = "bb8")]
 use bb8_postgres::tokio_postgres;
+#[cfg(feature = "deadpool")]
+use deadpool_postgres::tokio_postgres;
 use futures_core::future::BoxFuture;
 
 use super::{Pool, extension::Extension};
@@ -21,6 +24,8 @@ use super::{Pool, extension::Extension};
 ///
 /// # Examples
 ///
+/// With `bb8-postgres`:
+///
 /// ```rust,no_run
 /// use axum::Router;
 /// use bb8_postgres::{PostgresConnectionManager, tokio_postgres::NoTls};
@@ -28,6 +33,21 @@ use super::{Pool, extension::Extension};
 /// async fn example() {
 ///     let manager = PostgresConnectionManager::new("host=localhost user=postgres", NoTls);
 ///     let pool = bb8_postgres::bb8::Pool::builder().build(manager).await.unwrap();
+///     let router = Router::new().layer(axum_postgres_tx::layer::Layer::from(pool));
+/// }
+/// ```
+///
+/// With `deadpool-postgres`:
+///
+/// ```rust,no_run
+/// use axum::Router;
+/// use deadpool_postgres::{Config, Runtime};
+/// use tokio_postgres::NoTls;
+///
+/// async fn example() {
+///     let mut cfg = Config::new();
+///     cfg.dbname = Some("postgres".to_string());
+///     let pool = cfg.create_pool(Some(Runtime::Tokio1), NoTls).unwrap();
 ///     let router = Router::new().layer(axum_postgres_tx::layer::Layer::from(pool));
 /// }
 /// ```

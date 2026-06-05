@@ -1,7 +1,10 @@
 use std::{marker::PhantomData, ops::Deref};
 
 use axum_core::{RequestPartsExt, extract::FromRequestParts, response::IntoResponse};
+#[cfg(feature = "bb8")]
 use bb8_postgres::tokio_postgres::Transaction;
+#[cfg(feature = "deadpool")]
+use deadpool_postgres::tokio_postgres::Transaction;
 use http::{Method, request::Parts};
 use parking_lot::{ArcMutexGuard, RawMutex};
 

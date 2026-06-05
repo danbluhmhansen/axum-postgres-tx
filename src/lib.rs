@@ -5,8 +5,9 @@
 //!
 //! This crate provides a Tower [`Layer`](layer::Layer) and [`Service`](layer::Service)
 //! that automatically manage request-scoped PostgreSQL transactions using
-//! `bb8-postgres`. Handlers can extract a [`Tx`](tx::Tx) to access the
-//! transaction; it is committed automatically when the response is sent.
+//! either `bb8-postgres` or `deadpool-postgres`. Handlers can extract a
+//! [`Tx`](tx::Tx) to access the transaction; it is committed automatically
+//! when the response is sent.
 //!
 //! # Examples
 //!
@@ -14,34 +15,51 @@
 //! use axum::extract::State;
 //! use axum_postgres_tx::Tx;
 //!
-//! async fn handler(State(pool): State<bb8_postgres::bb8::Pool<bb8_postgres::PostgresConnectionManager<bb8_postgres::tokio_postgres::NoTls>>>, Tx(tx): Tx) -> String {
+//! async fn handler(State(pool): State<axum_postgres_tx::pool::Pool>, Tx(tx): Tx) -> String {
 //!     let row = tx.query_one("SELECT 1", &[]).await.unwrap();
 //!     format!("{}", row.get::<_, i32>(0))
 //! }
 //! ```
 
 use axum_core::response::{IntoResponse, Response};
+use http::StatusCode;
+use thiserror::Error;
+
+#[cfg(feature = "bb8")]
 use bb8_postgres::{
     PostgresConnectionManager,
     bb8::{PooledConnection, RunError},
     tokio_postgres::{self, NoTls, Transaction},
 };
-use http::StatusCode;
-use thiserror::Error;
+
+#[cfg(feature = "deadpool")]
+use deadpool_postgres::tokio_postgres::{self, Transaction};
 
 mod extension;
 /// Tower [`Layer`](tower_layer::Layer) and [`Service`](tower_service::Service)
 /// for managing request-scoped PostgreSQL transactions.
 pub mod layer;
+/// Re-exported pool types for use in application state.
+pub mod pool;
 /// The [`Tx`](tx::Tx) extractor for accessing the current transaction.
 pub mod tx;
+
+#[cfg(feature = "bb8")]
+type Pool = bb8_postgres::bb8::Pool<PostgresConnectionManager<NoTls>>;
+#[cfg(feature = "deadpool")]
+type Pool = deadpool_postgres::Pool;
 
 /// Errors that can occur when using this crate.
 #[derive(Debug, Error)]
 pub enum Error {
     /// Failed to obtain a connection from the pool.
+    #[cfg(feature = "bb8")]
     #[error(transparent)]
     Pool(#[from] RunError<tokio_postgres::Error>),
+    /// Failed to obtain a connection from the pool.
+    #[cfg(feature = "deadpool")]
+    #[error(transparent)]
+    Pool(#[from] deadpool::managed::PoolError<deadpool_postgres::tokio_postgres::Error>),
     /// A PostgreSQL error occurred while executing a query or transaction.
     #[error(transparent)]
     Db(#[from] tokio_postgres::Error),
@@ -65,8 +83,6 @@ impl IntoResponse for Error {
     }
 }
 
-type Pool = bb8_postgres::bb8::Pool<PostgresConnectionManager<NoTls>>;
-
 /// A transaction paired with the connection it was started on.
 ///
 /// This is a self-referential struct: `tx` borrows from `_conn`. The
@@ -83,7 +99,10 @@ struct OwnedTx {
     // SAFETY INVARIANT: `tx` must be declared before `_conn` so that `tx` is
     // dropped while `_conn` is still alive.
     tx: Transaction<'static>,
+    #[cfg(feature = "bb8")]
     _conn: Box<PooledConnection<'static, PostgresConnectionManager<NoTls>>>,
+    #[cfg(feature = "deadpool")]
+    _conn: Box<deadpool_postgres::Object>,
 }
 
 impl OwnedTx {
@@ -92,6 +111,7 @@ impl OwnedTx {
     /// The connection is boxed to ensure a stable address for the
     /// self-referential borrow. See the [`OwnedTx`] struct docs for the
     /// safety argument.
+    #[cfg(feature = "bb8")]
     async fn new(
         conn: PooledConnection<'static, PostgresConnectionManager<NoTls>>,
         read_only: bool,
@@ -112,6 +132,36 @@ impl OwnedTx {
         //      remains alive for the struct's entire lifetime.
         // The transaction MUST be dropped before the connection, which is
         // guaranteed by the field declaration order above.
+        let tx = unsafe {
+            std::mem::transmute::<
+                tokio_postgres::Transaction<'_>,
+                tokio_postgres::Transaction<'static>,
+            >(tx)
+        };
+        Ok(OwnedTx { tx, _conn: conn })
+    }
+
+    /// Start a transaction on the given connection.
+    ///
+    /// The connection is boxed to ensure a stable address for the
+    /// self-referential borrow. See the [`OwnedTx`] struct docs for the
+    /// safety argument.
+    #[cfg(feature = "deadpool")]
+    async fn new(
+        conn: deadpool_postgres::Object,
+        read_only: bool,
+    ) -> Result<OwnedTx, tokio_postgres::Error> {
+        use std::ops::DerefMut;
+
+        let mut conn = Box::new(conn);
+        // Bypass deadpool's wrapper to get the raw tokio_postgres::Client.
+        // Box<Object> -> Object (DerefMut) -> ClientWrapper (DerefMut) -> tokio_postgres::Client
+        let client: &mut tokio_postgres::Client = conn.deref_mut().deref_mut().deref_mut();
+        let tx = client
+            .build_transaction()
+            .read_only(read_only)
+            .start()
+            .await?;
         let tx = unsafe {
             std::mem::transmute::<
                 tokio_postgres::Transaction<'_>,

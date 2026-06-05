@@ -1,6 +1,9 @@
 use std::{ops::Deref, sync::Arc};
 
+#[cfg(feature = "bb8")]
 use bb8_postgres::tokio_postgres::{self, Transaction};
+#[cfg(feature = "deadpool")]
+use deadpool_postgres::tokio_postgres::{self, Transaction};
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 
 use super::{OwnedTx, Pool};
@@ -48,7 +51,10 @@ impl LazyTx {
     async fn get(&mut self, read_only: bool) -> Result<(), super::Error> {
         match &self.0 {
             LazyTxState::Pool(pool) => {
+                #[cfg(feature = "bb8")]
                 let conn = pool.get_owned().await?;
+                #[cfg(feature = "deadpool")]
+                let conn = pool.get().await?;
                 self.0 = LazyTxState::Tx(OwnedTx::new(conn, read_only).await?);
                 Ok(())
             }

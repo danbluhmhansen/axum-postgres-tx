@@ -11,21 +11,27 @@ keywords    = ["async", "axum-postgres-tx", "database", "http", "web"]
 categories  = ["asynchronous", "database", "web-programming"]
 
 [dependencies]
-axum-core     = "0.5"
-bb8-postgres  = "0.9"
-futures-core  = "0.3"
-http          = "1"
-parking_lot   = { version = "0.12", features = ["arc_lock", "send_guard"] }
-thiserror     = "2"
-tower-layer   = "0.3"
-tower-service = "0.3"
+axum-core         = "0.5"
+bb8-postgres      = { version = "0.9", optional = true }
+deadpool          = { version = "0.12", optional = true }
+deadpool-postgres = { version = "0.14", optional = true }
+futures-core      = "0.3"
+http              = "1"
+parking_lot       = { version = "0.12", features = ["arc_lock", "send_guard"] }
+thiserror         = "2"
+tower-layer       = "0.3"
+tower-service     = "0.3"
 
 [features]
+default     = ["bb8"]
+bb8         = ["dep:bb8-postgres"]
+deadpool    = ["dep:deadpool", "dep:deadpool-postgres"]
 integration = []
 
 [dev-dependencies]
-axum         = "0.8"
-bb8-postgres = "0.9"
-serde_json   = "1"
-tokio        = { version = "1", features = ["macros", "rt-multi-thread"] }
-tower        = { version = "0.5", features = ["util"] }
+axum              = "0.8"
+bb8-postgres      = "0.9"
+deadpool-postgres = "0.14"
+serde_json        = "1"
+tokio             = { version = "1", features = ["macros", "rt-multi-thread"] }
+tower             = { version = "0.5", features = ["util"] }
